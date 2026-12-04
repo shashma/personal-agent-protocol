@@ -10,7 +10,7 @@ import {
     type SessionOptions,
 } from "../agent.ts";
 import { header, jsonError, noResponse, type Exchange } from "../http.ts";
-import { randomId } from "../jose.ts";
+import { generateKey, randomId, signDelegation, thumbprint, type SigningKey } from "../jose.ts";
 import { formatSchemaErrors } from "../schema.ts";
 import { check } from "../schemas.ts";
 import { conversationEndpoint, skipRest, type Context, type Recorder } from "./types.ts";
@@ -457,13 +457,28 @@ async function conversationChecks(
     }
 
     if (r.wants("conversations.other-user")) {
+        const generated = await generateKey(false);
+        const freshKey: SigningKey = {
+            privateKey: generated.privateKey,
+            publicJwk: { ...generated.publicJwk, kid: await thumbprint(generated.publicJwk) },
+        };
+        const freshDelegation = await signDelegation({
+            root: ctx.identity!.rootKey,
+            delegated: freshKey.publicJwk,
+            iss: ctx.identity!.clientId,
+        });
         const ex = await send(
             "GET",
             `${conv}/events`,
             undefined,
             "reading the conversation's events in another Session, for a different User ID",
             {
-                session: { sid: randomId(16), sub: `usr_validator${randomId(12)}` },
+                session: {
+                    key: freshKey,
+                    delegation: freshDelegation,
+                    sid: randomId(16),
+                    sub: `usr_validator${randomId(12)}`,
+                },
             },
         );
         expectError(
